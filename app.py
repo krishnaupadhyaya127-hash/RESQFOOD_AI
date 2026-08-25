@@ -470,38 +470,20 @@ def render_donor_hub(user):
     st.write("")
 
     # -----------------------------------------------------------------
-    # TAB 1: DONATE SURPLUS FOOD (LIVE CAMERA OR PHOTO UPLOAD)
+    # TAB 1: DONATE SURPLUS FOOD (LIVE ON-SITE CAMERA ONLY)
     # -----------------------------------------------------------------
     if selected_view == "➕ Donate Surplus Food":
-        st.subheader("📸 Step 1: Food Photo & AI Quality Verification")
-        st.caption("Capture a live photo using your camera or upload an original food image for AI freshness screening:")
-
-        photo_source = st.radio(
-            "Select Image Source:",
-            ["📸 Take Live Photo", "📁 Upload Food Picture File (JPG, PNG, WEBP)"],
-            horizontal=True,
-            key="donor_photo_source_radio"
-        )
+        st.subheader("📸 Step 1: Live On-Site Camera Verification")
+        st.caption("🔒 **Anti-Fraud Policy:** To guarantee authenticity and prevent fake or recycled stock pictures, food batches must be captured live on-site using your camera.")
 
         img_col1, img_col2 = st.columns([1.2, 1])
 
-        captured_file = None
         with img_col1:
-            if photo_source == "📸 Take Live Photo":
-                captured_file = st.camera_input("Take a live photo of the prepared surplus food batch", key="donor_live_camera")
-            else:
-                uploaded_img = st.file_uploader(
-                    "Upload original photo of the surplus food batch (JPG, JPEG, PNG, WEBP)",
-                    type=["jpg", "jpeg", "png", "webp"],
-                    key="donor_file_upload"
-                )
-                if uploaded_img is not None:
-                    captured_file = uploaded_img
-                    st.image(uploaded_img, caption="📸 Original Food Batch Photo", use_container_width=True)
+            captured_file = st.camera_input("Take a live photo of the prepared surplus food batch", key="donor_live_camera")
 
         ai_assessment = None
         if captured_file is not None:
-            with st.spinner("🤖 Deep Learning Computer Vision analyzing image for food quality & freshness..."):
+            with st.spinner("🤖 Deep Learning Computer Vision analyzing live image for food quality & freshness..."):
                 ai_assessment = assess_food_quality(captured_file)
 
         with img_col2:
@@ -519,9 +501,9 @@ def render_donor_hub(user):
                     """, unsafe_allow_html=True)
                 else:
                     st.error(ai_assessment["message"])
-                    st.warning("⚠️ If this is genuine food, ensure proper lighting or try taking a closer shot of the food containers.")
+                    st.warning("⚠️ If this is genuine food, ensure adequate lighting and point camera directly at the food containers.")
             else:
-                st.info("👈 Snap a live photo or upload an image of the surplus food batch to begin.")
+                st.info("👈 Use the live camera to snap a photo of the prepared food batch.")
 
         st.divider()
         st.subheader("📝 Step 2: Rescue Batch Details")
@@ -560,7 +542,7 @@ def render_donor_hub(user):
             if not food_name.strip():
                 st.error("Food name is required.")
             elif captured_file is None:
-                st.error("Please capture or upload a photo of the food batch before publishing.")
+                st.error("Please capture a live photo of the food batch using the camera before publishing.")
             elif ai_assessment and not ai_assessment["accepted"]:
                 st.error(f"Cannot publish: {ai_assessment['message']}")
             else:
