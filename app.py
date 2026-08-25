@@ -463,9 +463,23 @@ def render_donor_hub(user):
     </div>
     """, unsafe_allow_html=True)
 
-    # Persistent Tab Navigation
+    # Persistent Tab Navigation with auto-progression
     donor_tabs = ["➕ Donate Surplus Food", "📋 Active Listings & OTP", "🔮 AI Surplus Forecaster", "🌱 Hero Donor ESG Certificate"]
-    selected_view = st.radio("Donor Navigation:", donor_tabs, index=donor_tabs.index(st.session_state.donor_view), horizontal=True, key="donor_nav_radio")
+    if "donor_view" not in st.session_state or st.session_state.donor_view not in donor_tabs:
+        st.session_state.donor_view = donor_tabs[0]
+
+    # Ensure widget key is in sync with session state
+    if "donor_nav_radio" in st.session_state and st.session_state.donor_nav_radio in donor_tabs:
+        if st.session_state.donor_nav_radio != st.session_state.donor_view:
+            st.session_state.donor_view = st.session_state.donor_nav_radio
+
+    selected_view = st.radio(
+        "Donor Navigation:",
+        donor_tabs,
+        index=donor_tabs.index(st.session_state.donor_view),
+        horizontal=True,
+        key="donor_nav_radio"
+    )
     st.session_state.donor_view = selected_view
     st.write("")
 
@@ -573,6 +587,7 @@ def render_donor_hub(user):
                 )
                 st.session_state.show_balloons = True
                 st.session_state.donor_view = "📋 Active Listings & OTP"
+                st.session_state.donor_nav_radio = "📋 Active Listings & OTP"
                 st.rerun()
 
     # -----------------------------------------------------------------
@@ -591,6 +606,18 @@ def render_donor_hub(user):
         # Filter: Active only (Available, Reserved, Collected). Delivered ones moved to ESG certificate dossier.
         active_donor_items = [d for d in donor_listings if d["status"] in ("AVAILABLE", "RESERVED", "COLLECTED")]
         delivered_items = [d for d in donor_listings if d["status"] == "DELIVERED"]
+
+        if delivered_items:
+            st.markdown(f"""
+            <div style="background: rgba(34, 197, 94, 0.12); border: 1px solid rgba(74, 222, 128, 0.4); border-radius: 12px; padding: 0.8rem 1.2rem; margin-bottom: 1rem;">
+                <h4 style="margin: 0; color: #4ade80;">🎉 {len(delivered_items)} Food Batch(es) Successfully Delivered</h4>
+                <p style="margin: 0.2rem 0 0 0; font-size: 0.9rem; color: #cbd5e1;">Official photo delivery proofs & ESG impact certificates are ready to view.</p>
+            </div>
+            """, unsafe_allow_html=True)
+            if st.button("🌱 View Hero Donor ESG Certificate & Photo Proofs (Tab 4)", key="btn_donor_to_tab4", type="primary", use_container_width=True):
+                st.session_state.donor_view = "🌱 Hero Donor ESG Certificate"
+                st.session_state.donor_nav_radio = "🌱 Hero Donor ESG Certificate"
+                st.rerun()
 
         if not active_donor_items:
             st.info("You have no pending active donations right now. Use the '➕ Donate Surplus Food' tab to post a new batch.")
@@ -833,14 +860,27 @@ def render_volunteer_hub(user):
                 st.session_state.geo_location = get_auto_geolocation()
                 st.rerun()
 
-    # Persistent Volunteer Tab Radio
+    # Persistent Volunteer Tab Radio with auto-progression
     v_tabs = [
         "📡 Layer 1: Radar (30 km)",
         "🚀 Layer 2: Active Mission & Nav",
         "🏛️ Layer 3: Direct Drop-off Hotspots",
         "🏆 Layer 4: Volunteer Impact Hub"
     ]
-    selected_v_view = st.radio("Volunteer Operations:", v_tabs, index=v_tabs.index(st.session_state.volunteer_view), horizontal=True, key="v_nav_radio")
+    if "volunteer_view" not in st.session_state or st.session_state.volunteer_view not in v_tabs:
+        st.session_state.volunteer_view = v_tabs[0]
+
+    if "v_nav_radio" in st.session_state and st.session_state.v_nav_radio in v_tabs:
+        if st.session_state.v_nav_radio != st.session_state.volunteer_view:
+            st.session_state.volunteer_view = st.session_state.v_nav_radio
+
+    selected_v_view = st.radio(
+        "Volunteer Operations:",
+        v_tabs,
+        index=v_tabs.index(st.session_state.volunteer_view),
+        horizontal=True,
+        key="v_nav_radio"
+    )
     st.session_state.volunteer_view = selected_v_view
     st.write("")
 
@@ -941,6 +981,7 @@ def render_volunteer_hub(user):
                                 ok, msg = book_donation(d["id"], user["id"], target_hotspot_id=hotspot_id, volunteer_lat=v_lat, volunteer_lon=v_lon)
                                 if ok:
                                     st.session_state.volunteer_view = "🚀 Layer 2: Active Mission & Nav"
+                                    st.session_state.v_nav_radio = "🚀 Layer 2: Active Mission & Nav"
                                     st.success("🎉 Mission Accepted! Live telemetry broadcast to donor...")
                                     st.rerun()
                                 else:
@@ -1064,6 +1105,7 @@ def render_volunteer_hub(user):
                             if ok:
                                 st.session_state.show_balloons = True
                                 st.session_state.volunteer_view = "🏆 Layer 4: Volunteer Impact Hub"
+                                st.session_state.v_nav_radio = "🏆 Layer 4: Volunteer Impact Hub"
                                 st.rerun()
                             else:
                                 st.error(msg)

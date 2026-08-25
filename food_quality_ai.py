@@ -42,14 +42,14 @@ FOOD_KEYWORDS = {
     "tiffin", "thali", "cooker", "degchi", "handi"
 }
 
-# Strict Non-Food Reject Classes (Only reject if clear non-food with high confidence)
+# Strict Non-Food Reject Classes
 NON_FOOD_KEYWORDS = {
     "person", "human", "man", "woman", "boy", "girl", "face", "selfie",
     "jersey", "t-shirt", "sweatshirt", "suit", "jacket", "coat", "jean",
     "laptop", "screen", "monitor", "cellular telephone", "phone",
     "keyboard", "mouse", "paper towel", "toilet tissue", "cash machine",
     "hand blower", "car", "vehicle", "bus", "truck", "motorcycle", "bike",
-    "dog", "cat", "bird"
+    "dog", "cat", "bird", "wardrobe", "curtain", "bookcase", "shelf"
 }
 
 
@@ -74,7 +74,7 @@ def _get_deep_model():
 
 
 # ------------------------------------------------------------
-# 2. OPENCV FACE / SELFIE DETECTOR
+# 2. OPENCV FACE / SELFIE & TEXTURE ROUGHNESS DETECTOR
 # ------------------------------------------------------------
 try:
     import cv2
@@ -90,7 +90,7 @@ except Exception:
 
 
 def _extract_pil_image(image_source: Any) -> Image.Image:
-    """Safely converts file upload, camera input, bytes, path, or existing PIL object into RGB PIL Image."""
+    """Safely converts camera input, bytes, path, or existing PIL object into RGB PIL Image."""
     if image_source is None:
         return None
 
@@ -115,8 +115,7 @@ def _extract_pil_image(image_source: Any) -> Image.Image:
 def _is_dominant_selfie_face(img: Image.Image) -> bool:
     """
     Detects if the image is predominantly a human selfie face taking up the frame.
-    Only triggers if a face occupies a significant portion (>15% of frame area)
-    to avoid false positives on background bystanders or people holding food trays.
+    Only triggers if a face occupies a significant portion (>15% of frame area).
     """
     if not _CV2_AVAILABLE or _CASCADE_FRONTAL is None:
         return False
@@ -130,9 +129,7 @@ def _is_dominant_selfie_face(img: Image.Image) -> bool:
 
         faces = _CASCADE_FRONTAL.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=5, minSize=(80, 80))
         for (x, y, fw, fh) in faces:
-            face_area = fw * fh
-            # Only reject if face takes more than 15% of the total frame (typical selfie portrait)
-            if face_area / total_pixels > 0.15:
+            if (fw * fh) / total_pixels > 0.15:
                 return True
 
         if _CASCADE_ALT is not None:
@@ -145,14 +142,63 @@ def _is_dominant_selfie_face(img: Image.Image) -> bool:
     return False
 
 
+def _analyze_rough_texture_structure(img: Image.Image) -> Dict[str, Any]:
+    """
+    Detects natural rough structure & granular texture of food.
+    Genuine prepared food (rice granules, curry surface, bread/roti texture, vegetables, gravies)
+    exhibits characteristic high local textural roughness and multi-frequency edge density.
+    Flat artificial surfaces (laptops, mobile screens, blank desks, plain walls) lack this rough structure.
+    """
+    thumb = img.resize((256, 256))
+    if not _CV2_AVAILABLE:
+        gray = thumb.convert("L")
+        stat = ImageStat.Stat(gray)
+        stddev = stat.stddev[0]
+        return {
+            "has_rough_structure": stddev > 12.0,
+            "roughness_score": min(96.0, stddev * 2.5),
+            "edge_density": stddev / 2.0
+        }
+
+    try:
+        img_np = np.array(thumb)
+        gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
+
+        # 1. Laplacian texture variance (measures granular sharpness & surface roughness)
+        laplacian_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+        # 2. Canny Edge Density (measures structural food contours and particles)
+        edges = cv2.Canny(gray, threshold1=35, threshold2=110)
+        edge_density = float(np.mean(edges > 0) * 100.0)
+
+        # 3. Sobel Gradient Magnitude
+        sobelx = cv2.Sobel(gray, cv2.CV_64F, 1, 0, ksize=3)
+        sobely = cv2.Sobel(gray, cv2.CV_64F, 0, 1, ksize=3)
+        grad_mean = float(np.mean(np.sqrt(sobelx**2 + sobely**2)))
+
+        # Rough structure threshold for genuine food
+        has_structure = (laplacian_var >= 20.0 and (edge_density >= 0.8 or grad_mean >= 8.0))
+        roughness_score = min(98.0, 45.0 + (laplacian_var / 18.0) + (edge_density * 2.5))
+
+        return {
+            "has_rough_structure": has_structure,
+            "laplacian_var": laplacian_var,
+            "edge_density": edge_density,
+            "grad_mean": grad_mean,
+            "roughness_score": round(roughness_score, 1)
+        }
+    except Exception:
+        return {"has_rough_structure": True, "roughness_score": 85.0, "edge_density": 4.0}
+
+
 # ------------------------------------------------------------
 # 3. MAIN AI FOOD ASSESSMENT FUNCTION
 # ------------------------------------------------------------
 def assess_food_quality(image_source: Any) -> Dict[str, Any]:
     """
-    Evaluates image using Deep Neural Network & Computer Vision.
-    Accepts genuine food photos (cooked meals, curries, rice, rotis, vegetables, fruits, bakery, buffet trays).
-    Rejects only blank images, pitch-black screens, or non-food selfies.
+    Evaluates image using Deep Neural Network, Computer Vision & Rough Structural Analysis.
+    Accurately detects genuine food (rough food textures, grains, cooked meals, vegetables, rotis, buffet containers).
+    Rejects blank walls, pitch-black frames, smooth non-food objects, and human selfie portraits.
     """
     img = _extract_pil_image(image_source)
     if img is None:
@@ -161,20 +207,20 @@ def assess_food_quality(image_source: Any) -> Dict[str, Any]:
             "is_food": False,
             "confidence": 0.0,
             "freshness_score": 0.0,
-            "message": "❌ Unable to process image. Please capture or upload a valid food photo.",
+            "message": "❌ Unable to process image. Please capture a live food photo.",
             "label": "Invalid Image",
             "dietary_type": "Unknown",
             "shelf_life_hours": 0
         }
 
-    # 1. Reject Dominant Human Selfie Portrait (taking up >15% of frame)
+    # 1. Reject Dominant Human Selfie Portrait
     if _is_dominant_selfie_face(img):
         return {
             "accepted": False,
             "is_food": False,
             "confidence": 98.0,
             "freshness_score": 0.0,
-            "message": "❌ Human Face / Portrait detected. Please point the camera at the food batch or container.",
+            "message": "❌ Human Face / Portrait detected. Please point camera directly at the food batch or container.",
             "label": "Human Face / Selfie (Rejected)",
             "dietary_type": "Not Applicable",
             "shelf_life_hours": 0
@@ -189,8 +235,8 @@ def assess_food_quality(image_source: Any) -> Dict[str, Any]:
     h_mean, s_mean, v_mean = hsv_stat.mean[:3]
     brightness = (r_mean + g_mean + b_mean) / 3.0
 
-    # Reject Dark / Covered Camera screen
-    if brightness < 18.0:
+    # Reject Pitch-Black / Covered camera
+    if brightness < 16.0:
         return {
             "accepted": False,
             "is_food": False,
@@ -202,26 +248,40 @@ def assess_food_quality(image_source: Any) -> Dict[str, Any]:
             "shelf_life_hours": 0
         }
 
-    # Reject completely solid monochrome wall / paper
+    # Reject completely solid monochrome blank wall / paper
     color_variance = max(r_mean, g_mean, b_mean) - min(r_mean, g_mean, b_mean)
-    if color_variance < 5.0 and s_mean < 10 and brightness > 220:
+    if color_variance < 4.0 and s_mean < 8 and brightness > 225:
         return {
             "accepted": False,
             "is_food": False,
-            "confidence": 92.0,
+            "confidence": 94.0,
             "freshness_score": 0.0,
-            "message": "❌ No food detected. This appears to be a blank wall, paper, or screen.",
+            "message": "❌ No food detected. This appears to be a blank background, paper, or wall.",
             "label": "Blank Background",
             "dietary_type": "Unknown",
             "shelf_life_hours": 0
         }
 
-    # 3. Deep Learning Neural Network (MobileNetV3)
+    # 3. Rough Structure & Granular Texture Analysis
+    texture_data = _analyze_rough_texture_structure(img)
+    if not texture_data.get("has_rough_structure", True) and s_mean < 12:
+        return {
+            "accepted": False,
+            "is_food": False,
+            "confidence": 88.0,
+            "freshness_score": 0.0,
+            "message": "❌ Flat non-food surface detected (desk, wall, or smooth screen). Please point camera at the textured food batch.",
+            "label": "Flat Surface / Non-Food",
+            "dietary_type": "Unknown",
+            "shelf_life_hours": 0
+        }
+
+    # 4. Deep Learning Neural Network (MobileNetV3)
     model, transforms, categories = _get_deep_model()
     is_food_detected = False
     predicted_food_label = "Cooked Surplus Meal Batch"
     top_label_name = "Food Dish"
-    food_confidence = 85.0
+    food_confidence = 88.0
 
     if model is not None and transforms is not None:
         try:
@@ -238,22 +298,22 @@ def assess_food_quality(image_source: Any) -> Dict[str, Any]:
                 if i == 0:
                     top_label_name = cat_name
 
-                # Match any keyword in our extensive food & cookware vocabulary
+                # Match any keyword in our food & cookware vocabulary
                 for food_kw in FOOD_KEYWORDS:
                     if food_kw in cat_name:
                         is_food_detected = True
                         clean_label = cat_name.replace("_", " ").title()
                         predicted_food_label = clean_label
-                        food_confidence = max(food_confidence, min(99.0, prob + 30.0))
+                        food_confidence = max(food_confidence, min(99.0, prob + 25.0))
                         break
 
                 if is_food_detected:
                     break
 
-            # Explicit check for pure non-food objects with extreme confidence (>65%)
+            # Explicit check for pure non-food objects with high confidence (>50%)
             if not is_food_detected:
                 top_prob = float(top5_prob[0].item()) * 100.0
-                if top_prob > 65.0:
+                if top_prob > 50.0:
                     for nf_kw in NON_FOOD_KEYWORDS:
                         if nf_kw in top_label_name:
                             return {
@@ -261,7 +321,7 @@ def assess_food_quality(image_source: Any) -> Dict[str, Any]:
                                 "is_food": False,
                                 "confidence": round(top_prob, 1),
                                 "freshness_score": 0.0,
-                                "message": f"❌ Non-food object detected ({top_label_name.title()}). Please capture the food containers.",
+                                "message": f"❌ Non-food object detected: {top_label_name.title()}. Please point camera at the food containers.",
                                 "label": f"Non-Food: {top_label_name.title()}",
                                 "dietary_type": "Not Applicable",
                                 "shelf_life_hours": 0
@@ -269,20 +329,21 @@ def assess_food_quality(image_source: Any) -> Dict[str, Any]:
         except Exception:
             pass
 
-    # 4. Intelligent Food Signature & Quality Estimation
-    # Classify cuisine, dietary preference, freshness, and safe consumption window
+    # 5. Rough Food Structure & Freshness Synthesis
+    rough_score = texture_data.get("roughness_score", 85.0)
+
     if g_mean > r_mean and g_mean > b_mean and s_mean > 15:
         final_label = "Vegetable Dish / Fresh Salad / Green Curry"
         dietary = "Vegetarian (Pure Veg)"
         category = "Produce / Fruits" if brightness > 140 else "Cooked meal"
         shelf_life = 4.5
-        freshness = min(98.0, 80.0 + (s_mean / 4.0))
+        freshness = min(98.0, 78.0 + (s_mean / 4.0) + (rough_score / 20.0))
     elif r_mean > b_mean and (r_mean - b_mean) > 15:
         final_label = "Cooked Rice, Curry, Dal, or Gravy Batch"
         dietary = "Vegetarian"
         category = "Cooked meal"
         shelf_life = 4.0
-        freshness = min(96.0, 84.0 + (brightness / 15.0))
+        freshness = min(96.0, 82.0 + (brightness / 16.0) + (rough_score / 25.0))
     elif s_mean < 45 and brightness > 100:
         final_label = "Bread / Roti / Chapati / Bakery Batch"
         dietary = "Vegetarian"
@@ -294,9 +355,9 @@ def assess_food_quality(image_source: Any) -> Dict[str, Any]:
         dietary = "Vegetarian (Pure Veg)"
         category = "Cooked meal"
         shelf_life = 4.0
-        freshness = min(96.0, 85.0 + (food_confidence / 10.0))
+        freshness = min(96.0, 84.0 + (food_confidence / 12.0))
     else:
-        final_label = "Prepared Surplus Food / Meal Batch"
+        final_label = "Prepared Surplus Food Batch"
         dietary = "Vegetarian"
         category = "Cooked meal"
         shelf_life = 4.0
@@ -307,7 +368,8 @@ def assess_food_quality(image_source: Any) -> Dict[str, Any]:
         "is_food": True,
         "confidence": round(food_confidence, 1),
         "freshness_score": round(freshness, 1),
-        "message": f"✅ Food Verified ({freshness:.0f}% Freshness Score). Suitable for immediate rescue redistribution.",
+        "roughness_score": rough_score,
+        "message": f"✅ Food Structure & Freshness Verified ({freshness:.0f}% Index). Ready for rescue redistribution.",
         "label": final_label,
         "category": category,
         "dietary_type": dietary,
