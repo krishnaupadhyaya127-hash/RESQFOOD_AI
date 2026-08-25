@@ -134,7 +134,9 @@ def calculate_dynamic_catchment_radius(pickup_deadline_iso: str) -> Dict[str, An
     try:
         deadline = datetime.fromisoformat(pickup_deadline_iso)
         if deadline.tzinfo is None:
-            deadline = deadline.replace(tzinfo=timezone.utc)
+            # app.py creates deadlines using datetime.now() which is local IST
+            IST = timezone(timedelta(hours=5, minutes=30))
+            deadline = deadline.replace(tzinfo=IST)
         rem_seconds = (deadline - datetime.now(timezone.utc)).total_seconds()
         remaining_minutes = int(round(rem_seconds / 60.0))
         remaining_hours = rem_seconds / 3600.0
@@ -207,7 +209,8 @@ def rescue_priority(meals: int, prepared_at_iso: str, pickup_deadline_iso: str, 
     try:
         deadline = datetime.fromisoformat(pickup_deadline_iso)
         if deadline.tzinfo is None:
-            deadline = deadline.replace(tzinfo=timezone.utc)
+            IST = timezone(timedelta(hours=5, minutes=30))
+            deadline = deadline.replace(tzinfo=IST)
         remaining_hours = max((deadline - datetime.now(timezone.utc)).total_seconds() / 3600.0, 0.0)
     except Exception:
         remaining_hours = 2.5
