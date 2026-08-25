@@ -13,71 +13,61 @@ from typing import List, Dict, Tuple, Any
 
 def get_auto_geolocation() -> Dict[str, Any]:
     """
-    Auto-detects live GPS coordinates, city, and region using public IP Geolocation APIs
-    with multi-tier fallback. Works instantly anywhere across India and globally.
+    Auto-detects live GPS coordinates, city, and region.
+    Protects against cloud server hosting (e.g. Streamlit Cloud US/Europe containers)
+    by ensuring it only adopts Indian coordinates or falls back to the default Indian campus/metro hub.
     """
     import requests
     
     # Provider 1: ip-api.com
     try:
-        resp = requests.get("http://ip-api.com/json", timeout=2.5)
+        resp = requests.get("http://ip-api.com/json", timeout=2.0)
         if resp.status_code == 200:
             data = resp.json()
             if data.get("status") == "success":
-                return {
-                    "city": data.get("city", "Hyderabad"),
-                    "region": data.get("regionName", "Telangana"),
-                    "country": data.get("country", "India"),
-                    "lat": float(data.get("lat", 17.3850)),
-                    "lon": float(data.get("lon", 78.4867)),
-                    "source": "ip-api"
-                }
+                country = data.get("country", "")
+                # If running on cloud server outside India, do not use the cloud container's foreign IP
+                if "India" in country or country == "IN":
+                    return {
+                        "city": data.get("city", "Hyderabad"),
+                        "region": data.get("regionName", "Telangana"),
+                        "country": "India",
+                        "lat": float(data.get("lat", 17.3850)),
+                        "lon": float(data.get("lon", 78.4867)),
+                        "source": "ip-api"
+                    }
     except Exception:
         pass
 
     # Provider 2: ipwhois.app
     try:
-        resp = requests.get("https://ipwhois.app/json/", timeout=2.5)
+        resp = requests.get("https://ipwhois.app/json/", timeout=2.0)
         if resp.status_code == 200:
             data = resp.json()
             if data.get("success") is True or "latitude" in data:
-                return {
-                    "city": data.get("city", "Hyderabad"),
-                    "region": data.get("region", "Telangana"),
-                    "country": data.get("country", "India"),
-                    "lat": float(data.get("latitude", 17.3850)),
-                    "lon": float(data.get("longitude", 78.4867)),
-                    "source": "ipwhois"
-                }
+                country = data.get("country", "")
+                if "India" in country or data.get("country_code") == "IN":
+                    return {
+                        "city": data.get("city", "Hyderabad"),
+                        "region": data.get("region", "Telangana"),
+                        "country": "India",
+                        "lat": float(data.get("latitude", 17.3850)),
+                        "lon": float(data.get("longitude", 78.4867)),
+                        "source": "ipwhois"
+                    }
     except Exception:
         pass
 
-    # Provider 3: freeipapi.com
-    try:
-        resp = requests.get("https://freeipapi.com/api/json", timeout=2.5)
-        if resp.status_code == 200:
-            data = resp.json()
-            if "latitude" in data:
-                return {
-                    "city": data.get("cityName", "Hyderabad"),
-                    "region": data.get("regionName", "Telangana"),
-                    "country": data.get("countryName", "India"),
-                    "lat": float(data.get("latitude", 17.3850)),
-                    "lon": float(data.get("longitude", 78.4867)),
-                    "source": "freeipapi"
-                }
-    except Exception:
-        pass
-
-    # Default fallback (Hyderabad / Current National Hub)
+    # Default fallback: Campus / Hyderabad Hub (Guarantees local Indian demo)
     return {
-        "city": "Hyderabad",
+        "city": "KG Reddy College of Engg / Moinabad",
         "region": "Telangana",
         "country": "India",
-        "lat": 17.3850,
-        "lon": 78.4867,
-        "source": "default"
+        "lat": 17.3458,
+        "lon": 78.2910,
+        "source": "campus_hub"
     }
+
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
