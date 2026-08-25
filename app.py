@@ -468,17 +468,11 @@ def render_donor_hub(user):
     if "donor_view" not in st.session_state or st.session_state.donor_view not in donor_tabs:
         st.session_state.donor_view = donor_tabs[0]
 
-    # Ensure widget key is in sync with session state
-    if "donor_nav_radio" in st.session_state and st.session_state.donor_nav_radio in donor_tabs:
-        if st.session_state.donor_nav_radio != st.session_state.donor_view:
-            st.session_state.donor_view = st.session_state.donor_nav_radio
-
     selected_view = st.radio(
         "Donor Navigation:",
         donor_tabs,
-        index=donor_tabs.index(st.session_state.donor_view),
-        horizontal=True,
-        key="donor_nav_radio"
+        index=donor_tabs.index(st.session_state.donor_view) if st.session_state.donor_view in donor_tabs else 0,
+        horizontal=True
     )
     st.session_state.donor_view = selected_view
     st.write("")
@@ -587,7 +581,6 @@ def render_donor_hub(user):
                 )
                 st.session_state.show_balloons = True
                 st.session_state.donor_view = "📋 Active Listings & OTP"
-                st.session_state.donor_nav_radio = "📋 Active Listings & OTP"
                 st.rerun()
 
     # -----------------------------------------------------------------
@@ -616,7 +609,6 @@ def render_donor_hub(user):
             """, unsafe_allow_html=True)
             if st.button("🌱 View Hero Donor ESG Certificate & Photo Proofs (Tab 4)", key="btn_donor_to_tab4", type="primary", use_container_width=True):
                 st.session_state.donor_view = "🌱 Hero Donor ESG Certificate"
-                st.session_state.donor_nav_radio = "🌱 Hero Donor ESG Certificate"
                 st.rerun()
 
         if not active_donor_items:
@@ -870,16 +862,11 @@ def render_volunteer_hub(user):
     if "volunteer_view" not in st.session_state or st.session_state.volunteer_view not in v_tabs:
         st.session_state.volunteer_view = v_tabs[0]
 
-    if "v_nav_radio" in st.session_state and st.session_state.v_nav_radio in v_tabs:
-        if st.session_state.v_nav_radio != st.session_state.volunteer_view:
-            st.session_state.volunteer_view = st.session_state.v_nav_radio
-
     selected_v_view = st.radio(
         "Volunteer Operations:",
         v_tabs,
-        index=v_tabs.index(st.session_state.volunteer_view),
-        horizontal=True,
-        key="v_nav_radio"
+        index=v_tabs.index(st.session_state.volunteer_view) if st.session_state.volunteer_view in v_tabs else 0,
+        horizontal=True
     )
     st.session_state.volunteer_view = selected_v_view
     st.write("")
@@ -981,7 +968,6 @@ def render_volunteer_hub(user):
                                 ok, msg = book_donation(d["id"], user["id"], target_hotspot_id=hotspot_id, volunteer_lat=v_lat, volunteer_lon=v_lon)
                                 if ok:
                                     st.session_state.volunteer_view = "🚀 Layer 2: Active Mission & Nav"
-                                    st.session_state.v_nav_radio = "🚀 Layer 2: Active Mission & Nav"
                                     st.success("🎉 Mission Accepted! Live telemetry broadcast to donor...")
                                     st.rerun()
                                 else:
@@ -1105,7 +1091,6 @@ def render_volunteer_hub(user):
                             if ok:
                                 st.session_state.show_balloons = True
                                 st.session_state.volunteer_view = "🏆 Layer 4: Volunteer Impact Hub"
-                                st.session_state.v_nav_radio = "🏆 Layer 4: Volunteer Impact Hub"
                                 st.rerun()
                             else:
                                 st.error(msg)
@@ -1429,8 +1414,7 @@ else:
         nav_choice = st.radio(
             "Navigation Menu:",
             nav_options,
-            index=nav_options.index(st.session_state.active_nav_tab) if st.session_state.active_nav_tab in nav_options else 0,
-            key="sidebar_nav_radio"
+            index=nav_options.index(st.session_state.active_nav_tab) if st.session_state.active_nav_tab in nav_options else 0
         )
         st.session_state.active_nav_tab = nav_choice
 
