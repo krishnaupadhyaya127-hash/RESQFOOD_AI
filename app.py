@@ -19,7 +19,7 @@ from db import (
     verify_pickup_and_collect, cancel_donation, mark_delivered,
     get_volunteer_active_rescues, get_volunteer_completed_rescues,
     get_donor_donations, list_hunger_hotspots, add_hunger_hotspot,
-    get_stats, get_user_by_id, update_user_location
+    get_stats, get_user_by_id, update_user_location, list_registered_users
 )
 from ai_engine import (
     haversine_km, calculate_eta_minutes, generate_google_maps_nav_url,
@@ -189,6 +189,19 @@ geo = st.session_state.geo_location
 user_live_lat = geo.get("lat", 17.3850)
 user_live_lon = geo.get("lon", 78.4867)
 user_live_city = geo.get("city", "Hyderabad")
+
+# ---------------------------------------------------------------------
+# PERSISTENT SESSION SYNC (Preserves login on browser refresh)
+# ---------------------------------------------------------------------
+url_phone = st.query_params.get("phone")
+if st.session_state.user is None and url_phone:
+    restored_user = authenticate(url_phone)
+    if restored_user:
+        if geo.get("lat") and geo.get("lon"):
+            update_user_location(restored_user["id"], float(geo["lat"]), float(geo["lon"]))
+            restored_user["latitude"] = float(geo["lat"])
+            restored_user["longitude"] = float(geo["lon"])
+        st.session_state.user = restored_user
 
 
 def render_live_location_status():
@@ -360,7 +373,7 @@ def render_auth_page():
                 reg_area = st.text_input("Operating City / Zone Landmark", value=f"{geo.get('city', 'Hyderabad')}, {geo.get('region', 'Telangana')}", key="r_area")
                 st.caption(f"🎯 Auto-Assigned GPS: `{geo.get('lat', 17.385):.4f}, {geo.get('lon', 78.486):.4f}` (Auto-detected live)")
 
-            submit_reg = st.form_submit_button(f"Create {sel_role.title()} Account & Join Network", type="primary", use_container_width=True)
+            submit_reg = st.form_submit_button(f"Create / Connect {sel_role.title()} Account", type="primary", use_container_width=True)
             if submit_reg:
                 if reg_name.strip() and reg_phone.strip():
                     uid, err = create_user(
@@ -373,11 +386,14 @@ def render_auth_page():
                     if err:
                         st.error(err)
                     else:
-                        st.session_state.user = authenticate(reg_phone.strip())
-                        st.session_state.user["active_role"] = sel_role
-                        st.session_state.show_register = False
-                        st.success(f"Account created successfully as {sel_role.title()}! Welcome to ResQFood.")
-                        st.rerun()
+                        logged_user = authenticate(reg_phone.strip())
+                        if logged_user:
+                            logged_user["active_role"] = sel_role
+                            st.session_state.user = logged_user
+                            st.query_params["phone"] = logged_user["phone"]
+                            st.session_state.show_register = False
+                            st.toast(f"Account active as {sel_role.title()}! Welcome, {logged_user['name']}.", icon="🍱")
+                            st.rerun()
                 else:
                     st.warning("Please fill in your name and phone number.")
 
@@ -398,7 +414,8 @@ def render_auth_page():
                             user["latitude"] = float(geo["lat"])
                             user["longitude"] = float(geo["lon"])
                         st.session_state.user = user
-                        st.success(f"Welcome back, {user['name']}!")
+                        st.query_params["phone"] = user["phone"]
+                        st.toast(f"Welcome back, {user['name']}!", icon="👋")
                         st.rerun()
                     else:
                         st.error("No account found with this phone number. Click '✨ Create New Account' above to register.")
@@ -408,12 +425,27 @@ def render_auth_page():
         with c_in2:
             st.markdown("""
             <div class="custom-card" style="padding: 1.2rem;">
-                <h4 style="margin-top: 0; color: #4ade80;">💡 Quick Start</h4>
+                <h4 style="margin-top: 0; color: #4ade80;">💡 Account Persistence</h4>
                 <p style="font-size: 0.88rem; color: #cbd5e1; margin-bottom: 0;">
-                    New here? Click <b>✨ Create New Account</b> to register as a Food Donor, Individual Rescuer, or Volunteer Squad (Red Cross/Sanghas).
+                    Your account is permanently tied to your phone number. Once logged in, your session stays active even when you refresh the page.
                 </p>
             </div>
             """, unsafe_allow_html=True)
+
+        recent_users = list_registered_users(limit=6)
+        if recent_users:
+            st.write("")
+            with st.expander("⚡ Quick Sign-In (Recent Registered Accounts)", expanded=False):
+                st.caption("Click any existing account to sign in immediately without typing:")
+                q_cols = st.columns(min(3, len(recent_users)))
+                for idx, r_acc in enumerate(recent_users):
+                    with q_cols[idx % len(q_cols)]:
+                        if st.button(f"👤 {r_acc['name']}\n📞 {r_acc['phone']} • {r_acc['role'].title()}", key=f"btn_quick_acc_{r_acc['id']}", use_container_width=True):
+                            u = authenticate(r_acc["phone"])
+                            if u:
+                                st.session_state.user = u
+                                st.query_params["phone"] = u["phone"]
+                                st.rerun()
 
 
 # =====================================================================
@@ -438,20 +470,38 @@ def render_donor_hub(user):
     st.write("")
 
     # -----------------------------------------------------------------
-    # TAB 1: DONATE SURPLUS FOOD (LIVE CAMERA ONLY)
+    # TAB 1: DONATE SURPLUS FOOD (LIVE CAMERA OR PHOTO UPLOAD)
     # -----------------------------------------------------------------
     if selected_view == "➕ Donate Surplus Food":
-        st.subheader("📸 Step 1: Live On-Site Camera Verification")
-        st.caption("🔒 **Security Policy:** Food must be captured live via camera on-site to verify genuine food and prevent fake stock uploads.")
+        st.subheader("📸 Step 1: Food Photo & AI Quality Verification")
+        st.caption("Capture a live photo using your camera or upload an original food image for AI freshness screening:")
+
+        photo_source = st.radio(
+            "Select Image Source:",
+            ["📸 Take Live Photo", "📁 Upload Food Picture File (JPG, PNG, WEBP)"],
+            horizontal=True,
+            key="donor_photo_source_radio"
+        )
 
         img_col1, img_col2 = st.columns([1.2, 1])
 
+        captured_file = None
         with img_col1:
-            captured_file = st.camera_input("Take a live photo of the prepared surplus food batch", key="donor_live_camera")
+            if photo_source == "📸 Take Live Photo":
+                captured_file = st.camera_input("Take a live photo of the prepared surplus food batch", key="donor_live_camera")
+            else:
+                uploaded_img = st.file_uploader(
+                    "Upload original photo of the surplus food batch (JPG, JPEG, PNG, WEBP)",
+                    type=["jpg", "jpeg", "png", "webp"],
+                    key="donor_file_upload"
+                )
+                if uploaded_img is not None:
+                    captured_file = uploaded_img
+                    st.image(uploaded_img, caption="📸 Original Food Batch Photo", use_container_width=True)
 
         ai_assessment = None
         if captured_file is not None:
-            with st.spinner("🤖 Deep Learning Computer Vision analyzing image for food quality & face verification..."):
+            with st.spinner("🤖 Deep Learning Computer Vision analyzing image for food quality & freshness..."):
                 ai_assessment = assess_food_quality(captured_file)
 
         with img_col2:
@@ -469,9 +519,9 @@ def render_donor_hub(user):
                     """, unsafe_allow_html=True)
                 else:
                     st.error(ai_assessment["message"])
-                    st.warning("⚠️ Only genuine food batches are accepted. Please point the camera at the food containers.")
+                    st.warning("⚠️ If this is genuine food, ensure proper lighting or try taking a closer shot of the food containers.")
             else:
-                st.info("👈 Use the live camera to snap a photo of the food batch.")
+                st.info("👈 Snap a live photo or upload an image of the surplus food batch to begin.")
 
         st.divider()
         st.subheader("📝 Step 2: Rescue Batch Details")
@@ -479,7 +529,7 @@ def render_donor_hub(user):
         with st.form("donor_publish_form"):
             col_a, col_b = st.columns(2)
             with col_a:
-                default_name = ai_assessment["label"] if (ai_assessment and ai_assessment["accepted"]) else "Vegetable Rice & Dal"
+                default_name = ai_assessment["label"] if (ai_assessment and ai_assessment["accepted"]) else "Prepared Surplus Meals"
                 food_name = st.text_input("Food Item / Dish Name", value=default_name)
                 category = st.selectbox("Category", ["Cooked meal", "Rice Dish", "Curry / Dal", "Bread / Roti", "Packaged Food", "Bakery", "Produce / Fruits"])
                 dietary = st.selectbox("Dietary Preference", ["Vegetarian (Pure Veg)", "Non-Vegetarian", "Vegan", "Eggitarian", "Mixed"])
@@ -494,7 +544,7 @@ def render_donor_hub(user):
                 donor_lat = float(user.get("latitude") or geo.get("lat", 17.3850))
                 donor_lon = float(user.get("longitude") or geo.get("lon", 78.4867))
                 pickup_address = st.text_input("Pickup Address / Landmark", value=f"Main Kitchen, {geo.get('city', 'Local Area')}")
-                description = st.text_area("Packaging / Storage Notes", placeholder="Packed in hygienic aluminum foil trays. Keep warm.")
+                description = st.text_area("Packaging / Storage Notes", placeholder="Packed in hygienic containers / foil trays. Keep warm.")
 
             hotspots = list_hunger_hotspots()
             matched_hotspots = match_best_beneficiary_hotspot(donor_lat, donor_lon, int(meals), hotspots)
@@ -510,7 +560,7 @@ def render_donor_hub(user):
             if not food_name.strip():
                 st.error("Food name is required.")
             elif captured_file is None:
-                st.error("Please capture a live photo of the food batch before publishing.")
+                st.error("Please capture or upload a photo of the food batch before publishing.")
             elif ai_assessment and not ai_assessment["accepted"]:
                 st.error(f"Cannot publish: {ai_assessment['message']}")
             else:
@@ -1378,6 +1428,7 @@ else:
 
         st.divider()
         if st.button("🚪 Sign Out", key="sidebar_signout_btn", use_container_width=True):
+            st.query_params.clear()
             st.session_state.user = None
             st.rerun()
 

@@ -197,7 +197,17 @@ def _seed_demo_data(cur, conn):
 
 # ============================================================
 # USER & AUTHENTICATION
-# ============================================================
+def normalize_phone(phone: str) -> str:
+    """Normalizes phone numbers by stripping country codes, spaces, dashes."""
+    if not phone:
+        return ""
+    digits = "".join(ch for ch in str(phone) if ch.isdigit())
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    return digits if digits else phone.strip()
+
 
 def hash_password(password: str) -> str:
     return hashlib.sha256(password.encode("utf-8")).hexdigest()
@@ -208,7 +218,8 @@ def create_user(name, phone, role, latitude=None, longitude=None):
     conn = get_conn()
     cur = conn.cursor()
     clean_name = name.strip()
-    clean_phone = phone.strip()
+    clean_phone = normalize_phone(phone)
+    raw_phone = phone.strip()
     clean_role = role.strip().lower()
 
     if clean_role not in {"donor", "volunteer", "organization", "admin"}:
@@ -216,21 +227,41 @@ def create_user(name, phone, role, latitude=None, longitude=None):
         return None, "Invalid account type."
 
     try:
-        existing = cur.execute("SELECT id FROM users WHERE phone=? LIMIT 1", (clean_phone,)).fetchone()
+        # Search by both normalized and raw phone
+        existing = cur.execute(
+            "SELECT id, name FROM users WHERE phone=? OR phone=? LIMIT 1",
+            (clean_phone, raw_phone)
+        ).fetchone()
+
         if existing:
             user_id = existing["id"]
-            role_exists = cur.execute("SELECT id FROM user_roles WHERE user_id=? AND role=?", (user_id, clean_role)).fetchone()
-            if role_exists:
-                conn.close()
-                return user_id, None
+            # Ensure phone is updated to normalized format
+            cur.execute("UPDATE users SET phone=? WHERE id=?", (clean_phone, user_id))
 
-            cur.execute("INSERT INTO user_roles(user_id, role, created_at) VALUES (?, ?, ?)", (user_id, clean_role, now()))
+            # Add role if not already associated
+            role_exists = cur.execute(
+                "SELECT id FROM user_roles WHERE user_id=? AND role=?",
+                (user_id, clean_role)
+            ).fetchone()
+            if not role_exists:
+                cur.execute(
+                    "INSERT INTO user_roles(user_id, role, created_at) VALUES (?, ?, ?)",
+                    (user_id, clean_role, now())
+                )
+
+            # Update name if provided and not empty
+            if clean_name and clean_name != existing["name"]:
+                cur.execute("UPDATE users SET name=? WHERE id=?", (clean_name, user_id))
+
+            # Update coordinates if provided
             if latitude is not None and longitude is not None:
-                cur.execute("UPDATE users SET name=?, latitude=?, longitude=? WHERE id=?", (clean_name, latitude, longitude, user_id))
+                cur.execute("UPDATE users SET latitude=?, longitude=? WHERE id=?", (latitude, longitude, user_id))
+
             conn.commit()
             conn.close()
             return user_id, None
 
+        # Insert new user
         cur.execute("""
             INSERT INTO users(name, phone, password_hash, role, latitude, longitude, reliability_score, total_rescues, created_at)
             VALUES (?, ?, '', ?, ?, ?, 98.0, 0, ?)
@@ -249,10 +280,18 @@ def create_user(name, phone, role, latitude=None, longitude=None):
 
 
 def authenticate(phone):
-    """Finds user by phone and returns user dict with available roles."""
+    """Finds user by normalized or raw phone and returns user dict with available roles."""
+    if not phone:
+        return None
     conn = get_conn()
-    clean_phone = phone.strip()
-    row = conn.execute("SELECT * FROM users WHERE phone=? LIMIT 1", (clean_phone,)).fetchone()
+    clean_phone = normalize_phone(phone)
+    raw_phone = str(phone).strip()
+
+    row = conn.execute(
+        "SELECT * FROM users WHERE phone=? OR phone=? LIMIT 1",
+        (clean_phone, raw_phone)
+    ).fetchone()
+
     if not row:
         conn.close()
         return None
@@ -264,6 +303,14 @@ def authenticate(phone):
     user["roles"] = [r["role"] for r in roles] if roles else [user["role"]]
     user["active_role"] = user["roles"][0]
     return user
+
+
+def list_registered_users(limit=10):
+    """Returns a list of registered users for quick access / demo testing."""
+    conn = get_conn()
+    rows = conn.execute("SELECT id, name, phone, role, created_at FROM users ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 
 def get_user_by_id(user_id):
