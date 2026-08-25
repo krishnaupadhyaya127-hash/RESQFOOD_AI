@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+uploads/*
+!uploads/.gitkeep
+food_rescue.db
+.streamlit/secrets.toml
