@@ -25,9 +25,16 @@ from ai_engine import (
     haversine_km, calculate_eta_minutes, generate_google_maps_nav_url,
     rescue_priority, priority_label, match_best_beneficiary_hotspot,
     calculate_environmental_impact, predict_daily_surplus,
-    get_auto_geolocation, calculate_dynamic_catchment_radius
+    get_auto_geolocation, calculate_dynamic_catchment_radius,
+    reverse_geocode
 )
 from food_quality_ai import assess_food_quality, get_food_result_message
+
+try:
+    from streamlit_geolocation import streamlit_geolocation
+    HAS_STREAMLIT_GEO = True
+except Exception:
+    HAS_STREAMLIT_GEO = False
 
 # ---------------------------------------------------------------------
 # INITIALIZATION & DIRECTORIES
@@ -182,13 +189,69 @@ if "donor_view" not in st.session_state:
 if "volunteer_view" not in st.session_state:
     st.session_state.volunteer_view = "📡 Layer 1: Radar (30 km)"
 
+# City and Campus Preset Hubs across India
+CITY_PRESETS = {
+    "📍 Bengaluru / Bangalore Central": {"city": "Bengaluru Central", "region": "Karnataka", "lat": 12.9716, "lon": 77.5946},
+    "🏢 Indiranagar / Koramangala, Bengaluru": {"city": "Koramangala, Bengaluru", "region": "Karnataka", "lat": 12.9352, "lon": 77.6245},
+    "🏢 Electronic City Tech Hub, Bengaluru": {"city": "Electronic City, Bengaluru", "region": "Karnataka", "lat": 12.8399, "lon": 77.6770},
+    "📍 Hyderabad Central / Abids": {"city": "Hyderabad Central", "region": "Telangana", "lat": 17.3850, "lon": 78.4867},
+    "🏢 Gachibowli Financial District, Hyd": {"city": "Gachibowli, Hyderabad", "region": "Telangana", "lat": 17.4401, "lon": 78.3489},
+    "🚆 Secunderabad Station Metro": {"city": "Secunderabad", "region": "Telangana", "lat": 17.4344, "lon": 78.5015},
+    "🎓 KG Reddy College of Engg (Moinabad)": {"city": "Moinabad (KG Reddy College)", "region": "Telangana", "lat": 17.3458, "lon": 78.2910},
+    "🏥 Osmania General Hospital, Hyd": {"city": "Afzal Gunj, Hyderabad", "region": "Telangana", "lat": 17.3780, "lon": 78.4735},
+    "📍 Ballari / Bellary Central": {"city": "Ballari Central", "region": "Karnataka", "lat": 15.1394, "lon": 76.9214},
+    "📍 New Delhi / NCR Central": {"city": "New Delhi", "region": "Delhi", "lat": 28.6139, "lon": 77.2090},
+    "📍 Mumbai Central / Nariman Pt": {"city": "Mumbai Central", "region": "Maharashtra", "lat": 19.0760, "lon": 72.8777},
+    "📍 Chennai Central / T Nagar": {"city": "Chennai Central", "region": "Tamil Nadu", "lat": 13.0827, "lon": 80.2707},
+    "📍 Pune Central / Hinjewadi": {"city": "Pune Central", "region": "Maharashtra", "lat": 18.5204, "lon": 73.8567},
+    "📍 Kolkata Central / Park St": {"city": "Kolkata Central", "region": "West Bengal", "lat": 22.5726, "lon": 88.3639}
+}
+
 if "geo_location" not in st.session_state:
     st.session_state.geo_location = get_auto_geolocation()
 
+# Query Param URL Geolocation Override (e.g. ?lat=12.9716&lon=77.5946)
+url_lat = st.query_params.get("lat")
+url_lon = st.query_params.get("lon")
+if url_lat and url_lon and "url_geo_synced" not in st.session_state:
+    try:
+        st.session_state.geo_location = reverse_geocode(float(url_lat), float(url_lon))
+        st.session_state.url_geo_synced = True
+    except Exception:
+        pass
+
+def sync_browser_location(loc_dict):
+    """Syncs browser HTML5 geolocation coordinates into session_state, user profile, and DB."""
+    if not loc_dict:
+        return
+    raw_lat = loc_dict.get("latitude")
+    raw_lon = loc_dict.get("longitude")
+    if raw_lat is not None and raw_lon is not None:
+        try:
+            f_lat = float(raw_lat)
+            f_lon = float(raw_lon)
+            current_lat = st.session_state.geo_location.get("lat")
+            current_lon = st.session_state.geo_location.get("lon")
+            if (
+                current_lat is None
+                or abs(f_lat - float(current_lat)) > 0.0001
+                or abs(f_lon - float(current_lon)) > 0.0001
+                or st.session_state.geo_location.get("source") != "device_gps"
+            ):
+                geo_info = reverse_geocode(f_lat, f_lon)
+                st.session_state.geo_location = geo_info
+                if st.session_state.user:
+                    update_user_location(st.session_state.user["id"], f_lat, f_lon)
+                    st.session_state.user["latitude"] = f_lat
+                    st.session_state.user["longitude"] = f_lon
+                st.toast(f"🎯 Live GPS Detected: {geo_info['city']}, {geo_info['region']} ({f_lat:.4f}° N, {f_lon:.4f}° E)", icon="📍")
+        except Exception:
+            pass
+
 geo = st.session_state.geo_location
-user_live_lat = geo.get("lat", 17.3850)
-user_live_lon = geo.get("lon", 78.4867)
-user_live_city = geo.get("city", "Hyderabad")
+user_live_lat = float(geo.get("lat", 12.9716))
+user_live_lon = float(geo.get("lon", 77.5946))
+user_live_city = geo.get("city", "Current City")
 
 # ---------------------------------------------------------------------
 # PERSISTENT SESSION SYNC (Preserves login on browser refresh)
@@ -204,64 +267,82 @@ if st.session_state.user is None and url_phone:
         st.session_state.user = restored_user
 
 
-def render_live_location_status():
-    """Renders sleek live GPS location status bar with auto-detect and campus/city presets."""
+def render_live_location_status(show_geo_btn=True):
+    """Renders sleek live GPS location status bar with 1-click browser auto-detect, reverse geocoding, and city/campus presets."""
     geo_data = st.session_state.geo_location
-    loc_c1, loc_c2 = st.columns([2.5, 1.5])
-    with loc_c1:
+    src = geo_data.get("source", "manual")
+    src_label = "● LIVE DEVICE GPS" if src == "device_gps" else ("● REVERSE GPS" if src == "osm_reverse" else ("● CITY PRESET" if src == "preset" else "● ACTIVE GPS"))
+    src_bg = "rgba(34, 197, 94, 0.2)" if src in ("device_gps", "osm_reverse") else "rgba(56, 189, 248, 0.2)"
+    src_color = "#4ade80" if src in ("device_gps", "osm_reverse") else "#38bdf8"
+    src_border = "rgba(74, 222, 128, 0.4)" if src in ("device_gps", "osm_reverse") else "rgba(56, 189, 248, 0.4)"
+
+    col_info, col_actions = st.columns([2.4, 1.6])
+    with col_info:
         st.markdown(f"""
-        <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 12px; padding: 0.5rem 1rem; margin-bottom: 0.8rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+        <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 14px; padding: 0.55rem 1rem; margin-bottom: 0.6rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
             <div>
-                <span style="color: #38bdf8; font-weight: 600;">📍 Active Location:</span> 
-                <span style="color: #f8fafc; font-weight: 600;">{geo_data.get('city', 'Current City')}, {geo_data.get('region', '')}</span>
-                <span style="color: #94a3b8; font-size: 0.85rem; margin-left: 0.4rem;">({geo_data.get('lat', 17.385):.4f}° N, {geo_data.get('lon', 78.486):.4f}° E)</span>
+                <span style="color: #38bdf8; font-weight: 700;">📍 Active Location:</span> 
+                <span style="color: #f8fafc; font-weight: 700; font-size: 0.98rem;">{geo_data.get('city', 'Current City')}, {geo_data.get('region', '')}</span>
+                <span style="color: #94a3b8; font-size: 0.85rem; margin-left: 0.4rem;">({geo_data.get('lat', 12.9716):.4f}° N, {geo_data.get('lon', 77.5946):.4f}° E)</span>
             </div>
-            <span style="background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.4); font-size: 0.75rem; padding: 2px 10px; border-radius: 9999px; font-weight: 700;">● GPS ACTIVE</span>
+            <span style="background: {src_bg}; color: {src_color}; border: 1px solid {src_border}; font-size: 0.72rem; padding: 3px 10px; border-radius: 9999px; font-weight: 800; letter-spacing: 0.04em;">{src_label}</span>
         </div>
         """, unsafe_allow_html=True)
-    with loc_c2:
-        with st.popover("⚙️ Location / Campus Selector"):
-            st.markdown("##### 📍 Location & Campus Switcher")
-            st.caption("Streamlit Cloud runs on US/EU servers. Select your exact Indian college/city hub below:")
-            presets = {
-                "🎓 KG Reddy College of Engg (Moinabad)": {"city": "Moinabad (KG Reddy College)", "region": "Telangana", "lat": 17.3458, "lon": 78.2910},
-                "🏢 Gachibowli Financial District, Hyd": {"city": "Gachibowli, Hyderabad", "region": "Telangana", "lat": 17.4401, "lon": 78.3489},
-                "📍 Hyderabad Central / Abids": {"city": "Hyderabad Central", "region": "Telangana", "lat": 17.3850, "lon": 78.4867},
-                "🚆 Secunderabad Station Metro": {"city": "Secunderabad", "region": "Telangana", "lat": 17.4344, "lon": 78.5015},
-                "🏥 Osmania General Hospital": {"city": "Afzal Gunj, Hyderabad", "region": "Telangana", "lat": 17.3780, "lon": 78.4735},
-                "📍 Ballari / Bellary Central": {"city": "Ballari Central", "region": "Karnataka", "lat": 15.1394, "lon": 76.9214},
-                "📍 Bengaluru / Bangalore Central": {"city": "Bengaluru Central", "region": "Karnataka", "lat": 12.9716, "lon": 77.5946},
-                "📍 New Delhi / NCR": {"city": "New Delhi", "region": "Delhi", "lat": 28.6139, "lon": 77.2090},
-                "📍 Mumbai Central": {"city": "Mumbai Central", "region": "Maharashtra", "lat": 19.0760, "lon": 72.8777},
-                "📍 Chennai Central": {"city": "Chennai Central", "region": "Tamil Nadu", "lat": 13.0827, "lon": 80.2707},
-            }
-            chosen_preset = st.selectbox("Choose City / Landmark:", list(presets.keys()), key="preset_loc_sb")
-            if st.button("Set Active Location", key="btn_apply_preset", type="primary", use_container_width=True):
-                st.session_state.geo_location = presets[chosen_preset]
-                if st.session_state.user:
-                    update_user_location(st.session_state.user["id"], presets[chosen_preset]["lat"], presets[chosen_preset]["lon"])
-                    st.session_state.user["latitude"] = presets[chosen_preset]["lat"]
-                    st.session_state.user["longitude"] = presets[chosen_preset]["lon"]
-                st.toast(f"📍 Location set to {presets[chosen_preset]['city']}!", icon="✅")
-                st.rerun()
 
-            st.divider()
-            with st.expander("🛠️ Enter Custom Coordinates / City"):
-                cust_city = st.text_input("City / Campus Name:", value="My Location", key="custom_city_inp")
-                c_lat_col, c_lon_col = st.columns(2)
-                with c_lat_col:
-                    cust_lat = st.number_input("Latitude (°N):", value=float(geo_data.get("lat", 17.3458)), format="%.4f", key="custom_lat_inp")
-                with c_lon_col:
-                    cust_lon = st.number_input("Longitude (°E):", value=float(geo_data.get("lon", 78.2910)), format="%.4f", key="custom_lon_inp")
-                if st.button("Apply Custom GPS", key="btn_apply_custom_gps", use_container_width=True):
-                    custom_entry = {"city": cust_city, "region": "India", "country": "India", "lat": float(cust_lat), "lon": float(cust_lon), "source": "manual"}
-                    st.session_state.geo_location = custom_entry
+    with col_actions:
+        b_c1, b_c2 = st.columns([1.2, 1.2])
+        with b_c1:
+            if HAS_STREAMLIT_GEO and show_geo_btn:
+                # 1-Click Browser HTML5 GPS Detector
+                loc = streamlit_geolocation()
+                if loc and loc.get("latitude") is not None and loc.get("longitude") is not None:
+                    sync_browser_location(loc)
+            else:
+                if st.button("📍 Detect Live GPS", key="btn_refresh_ip_geo", use_container_width=True):
+                    st.session_state.geo_location = get_auto_geolocation()
                     if st.session_state.user:
-                        update_user_location(st.session_state.user["id"], float(cust_lat), float(cust_lon))
-                        st.session_state.user["latitude"] = float(cust_lat)
-                        st.session_state.user["longitude"] = float(cust_lon)
-                    st.toast(f"📍 Set location to {cust_city} ({cust_lat:.4f}, {cust_lon:.4f})!", icon="✅")
+                        update_user_location(st.session_state.user["id"], st.session_state.geo_location["lat"], st.session_state.geo_location["lon"])
+                        st.session_state.user["latitude"] = st.session_state.geo_location["lat"]
+                        st.session_state.user["longitude"] = st.session_state.geo_location["lon"]
                     st.rerun()
+
+        with b_c2:
+            with st.popover("⚙️ Switch Hub / City"):
+                st.markdown("##### 📍 Campus & Metro Switcher")
+                st.caption("Instantly position your app at any Indian city or college campus:")
+                chosen_preset = st.selectbox("Select City / Campus:", list(CITY_PRESETS.keys()), key="preset_loc_sb_pop")
+                if st.button("Apply Selected Hub", key="btn_apply_preset_pop", type="primary", use_container_width=True):
+                    sel = dict(CITY_PRESETS[chosen_preset])
+                    sel["source"] = "preset"
+                    sel["country"] = "India"
+                    st.session_state.geo_location = sel
+                    if st.session_state.user:
+                        update_user_location(st.session_state.user["id"], sel["lat"], sel["lon"])
+                        st.session_state.user["latitude"] = sel["lat"]
+                        st.session_state.user["longitude"] = sel["lon"]
+                    st.toast(f"📍 Location switched to {sel['city']}!", icon="✅")
+                    st.rerun()
+
+                st.divider()
+                with st.expander("🛠️ Enter Custom Coordinates / Landmark"):
+                    cust_city = st.text_input("City / Campus Name:", value=geo_data.get("city", "My Campus"), key="cust_city_inp_pop")
+                    cc_l1, cc_l2 = st.columns(2)
+                    with cc_l1:
+                        cust_lat = st.number_input("Latitude (°N):", value=float(geo_data.get("lat", 12.9716)), format="%.4f", key="cust_lat_inp_pop")
+                    with cc_l2:
+                        cust_lon = st.number_input("Longitude (°E):", value=float(geo_data.get("lon", 77.5946)), format="%.4f", key="cust_lon_inp_pop")
+                    if st.button("Apply Custom GPS", key="btn_apply_custom_pop", use_container_width=True):
+                        geo_res = reverse_geocode(float(cust_lat), float(cust_lon))
+                        if cust_city.strip() and cust_city != "My Campus":
+                            geo_res["city"] = cust_city.strip()
+                        geo_res["source"] = "manual"
+                        st.session_state.geo_location = geo_res
+                        if st.session_state.user:
+                            update_user_location(st.session_state.user["id"], float(cust_lat), float(cust_lon))
+                            st.session_state.user["latitude"] = float(cust_lat)
+                            st.session_state.user["longitude"] = float(cust_lon)
+                        st.toast(f"📍 Location set to {geo_res['city']} ({cust_lat:.4f}, {cust_lon:.4f})!", icon="✅")
+                        st.rerun()
 
 
 # ---------------------------------------------------------------------
@@ -370,8 +451,12 @@ def render_auth_page():
                 reg_name = st.text_input(name_label, placeholder="e.g. Royal Palace Banquet / Ramesh Kumar / Red Cross Unit", key="r_name")
                 reg_phone = st.text_input("Phone Number", placeholder="e.g. 9845012345", key="r_phone")
             with f_c2:
-                reg_area = st.text_input("Operating City / Zone Landmark", value=f"{geo.get('city', 'Hyderabad')}, {geo.get('region', 'Telangana')}", key="r_area")
-                st.caption(f"🎯 Auto-Assigned GPS: `{geo.get('lat', 17.385):.4f}, {geo.get('lon', 78.486):.4f}` (Auto-detected live)")
+                cur_c = geo.get('city', 'Current City')
+                cur_r = geo.get('region', 'India')
+                cur_lat = float(geo.get('lat', 12.9716))
+                cur_lon = float(geo.get('lon', 77.5946))
+                reg_area = st.text_input("Operating City / Zone Landmark", value=f"{cur_c}, {cur_r}", key="r_area")
+                st.caption(f"🎯 Auto-Assigned GPS: `{cur_lat:.4f}° N, {cur_lon:.4f}° E` (Active Location: **{cur_c}**)")
 
             submit_reg = st.form_submit_button(f"Create / Connect {sel_role.title()} Account", type="primary", use_container_width=True)
             if submit_reg:
@@ -380,8 +465,8 @@ def render_auth_page():
                         reg_name.strip(),
                         reg_phone.strip(),
                         sel_role,
-                        latitude=float(geo.get("lat", 17.3850)),
-                        longitude=float(geo.get("lon", 78.4867))
+                        latitude=cur_lat,
+                        longitude=cur_lon
                     )
                     if err:
                         st.error(err)
@@ -463,6 +548,8 @@ def render_donor_hub(user):
     </div>
     """, unsafe_allow_html=True)
 
+    render_live_location_status()
+
     # Persistent Tab Navigation with auto-progression
     donor_tabs = ["➕ Donate Surplus Food", "📋 Active Listings & OTP", "🔮 AI Surplus Forecaster", "🌱 Hero Donor ESG Certificate"]
     if "donor_view" not in st.session_state or st.session_state.donor_view not in donor_tabs:
@@ -531,8 +618,8 @@ def render_donor_hub(user):
                 default_deadline = (datetime.now() + timedelta(hours=shelf_hours)).strftime("%Y-%m-%dT%H:%M")
                 pickup_deadline = st.text_input("Safe Pickup Deadline (ISO format)", value=default_deadline)
 
-                donor_lat = float(user.get("latitude") or geo.get("lat", 17.3850))
-                donor_lon = float(user.get("longitude") or geo.get("lon", 78.4867))
+                donor_lat = float(user.get("latitude") or geo.get("lat", 12.9716))
+                donor_lon = float(user.get("longitude") or geo.get("lon", 77.5946))
                 pickup_address = st.text_input("Pickup Address / Landmark", value=f"Main Kitchen, {geo.get('city', 'Local Area')}")
                 description = st.text_area("Packaging / Storage Notes", placeholder="Packed in hygienic containers / foil trays. Keep warm.")
 
@@ -836,8 +923,8 @@ def render_volunteer_hub(user):
     render_live_location_status()
 
     # Dynamic Live Volunteer GPS
-    base_v_lat = float(user.get("latitude") or geo.get("lat", 17.3850))
-    base_v_lon = float(user.get("longitude") or geo.get("lon", 78.4867))
+    base_v_lat = float(user.get("latitude") or geo.get("lat", 12.9716))
+    base_v_lon = float(user.get("longitude") or geo.get("lon", 77.5946))
 
     with st.expander("📍 VOLUNTEER LIVE LOCATION & MULTI-DEVICE SIMULATOR", expanded=False):
         st.info("💡 **Single-Device Testing Note:** When testing both Donor and Volunteer on the same laptop, both share the exact same coordinates. Use the offset below if you want to simulate being a few km away across town.")
@@ -1359,29 +1446,41 @@ else:
     with st.sidebar:
         st.markdown("### 🍱 ResQFood AI")
         st.write(f"Logged in as: **{user['name']}**")
-        st.caption(f"📍 GPS: `{user.get('latitude', 17.3458):.4f}, {user.get('longitude', 78.2910):.4f}`")
+        curr_city = geo.get('city', 'Active Hub')
+        curr_lat = user.get('latitude', geo.get('lat', 12.9716))
+        curr_lon = user.get('longitude', geo.get('lon', 77.5946))
+        st.caption(f"📍 **{curr_city}** (`{curr_lat:.4f}, {curr_lon:.4f}`)")
+        
         with st.popover("⚙️ Change Campus/City Location"):
-            presets_sb = {
-                "🎓 KG Reddy College of Engg (Moinabad)": (17.3458, 78.2910, "Moinabad (KG Reddy College)"),
-                "🏢 Gachibowli Financial District, Hyd": (17.4401, 78.3489, "Gachibowli, Hyderabad"),
-                "📍 Hyderabad Central / Abids": (17.3850, 78.4867, "Hyderabad Central"),
-                "🚆 Secunderabad Station Metro": (17.4344, 78.5015, "Secunderabad"),
-                "🏥 Osmania General Hospital": (17.3780, 78.4735, "Afzal Gunj, Hyderabad"),
-                "📍 Ballari / Bellary Central": (15.1394, 76.9214, "Ballari Central"),
-                "📍 Bengaluru / Bangalore Central": (12.9716, 77.5946, "Bengaluru Central"),
-                "📍 New Delhi / NCR": (28.6139, 77.2090, "New Delhi"),
-                "📍 Mumbai Central": (19.0760, 72.8777, "Mumbai Central"),
-                "📍 Chennai Central": (13.0827, 80.2707, "Chennai Central")
-            }
-            sb_pick = st.selectbox("Select Hub / Campus:", list(presets_sb.keys()), key="sidebar_loc_picker")
+            st.markdown("##### 📍 Location & Campus Switcher")
+            sb_pick = st.selectbox("Select Hub / Campus:", list(CITY_PRESETS.keys()), key="sidebar_loc_picker")
             if st.button("Apply New GPS Hub", key="btn_apply_sb_hub", type="primary", use_container_width=True):
-                p_lat, p_lon, p_city = presets_sb[sb_pick]
-                st.session_state.geo_location = {"city": p_city, "region": "India", "country": "India", "lat": p_lat, "lon": p_lon, "source": "preset"}
-                update_user_location(user["id"], p_lat, p_lon)
-                st.session_state.user["latitude"] = p_lat
-                st.session_state.user["longitude"] = p_lon
-                st.toast(f"📍 GPS updated to {p_city}!", icon="✅")
+                sel_p = dict(CITY_PRESETS[sb_pick])
+                sel_p["source"] = "preset"
+                sel_p["country"] = "India"
+                st.session_state.geo_location = sel_p
+                update_user_location(user["id"], sel_p["lat"], sel_p["lon"])
+                st.session_state.user["latitude"] = sel_p["lat"]
+                st.session_state.user["longitude"] = sel_p["lon"]
+                st.toast(f"📍 GPS updated to {sel_p['city']}!", icon="✅")
                 st.rerun()
+
+            st.divider()
+            with st.expander("🛠️ Custom GPS / City"):
+                c_city = st.text_input("City Name:", value=curr_city, key="sb_cust_city")
+                c_lat = st.number_input("Latitude (°N):", value=float(curr_lat), format="%.4f", key="sb_cust_lat")
+                c_lon = st.number_input("Longitude (°E):", value=float(curr_lon), format="%.4f", key="sb_cust_lon")
+                if st.button("Apply Custom GPS", key="btn_sb_cust_gps", use_container_width=True):
+                    g_res = reverse_geocode(float(c_lat), float(c_lon))
+                    if c_city.strip() and c_city != "Active Hub":
+                        g_res["city"] = c_city.strip()
+                    g_res["source"] = "manual"
+                    st.session_state.geo_location = g_res
+                    update_user_location(user["id"], float(c_lat), float(c_lon))
+                    st.session_state.user["latitude"] = float(c_lat)
+                    st.session_state.user["longitude"] = float(c_lon)
+                    st.toast(f"📍 GPS set to {g_res['city']} ({c_lat:.4f}, {c_lon:.4f})!", icon="✅")
+                    st.rerun()
 
         user_roles = user.get("roles", [user.get("role", "donor")])
         role_labels = {

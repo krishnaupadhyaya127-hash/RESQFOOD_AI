@@ -11,61 +11,126 @@ from typing import List, Dict, Tuple, Any
 # 1. GEOLOCATION & DISTANCE CALCULATIONS
 # ============================================================
 
-def get_auto_geolocation() -> Dict[str, Any]:
+def reverse_geocode(lat: float, lon: float) -> Dict[str, Any]:
     """
-    Auto-detects live GPS coordinates, city, and region.
-    Protects against cloud server hosting (e.g. Streamlit Cloud US/Europe containers)
-    by ensuring it only adopts Indian coordinates or falls back to the default Indian campus/metro hub.
+    Reverse geocodes GPS coordinates to human-readable city, state, country, and locality.
+    Uses BigDataCloud free reverse geocoding API with fast fallback to OpenStreetMap Nominatim.
     """
     import requests
     
-    # Provider 1: ip-api.com
+    # Provider 1: BigDataCloud Reverse Geocoding (Fast, accurate for India & Global)
     try:
-        resp = requests.get("http://ip-api.com/json", timeout=2.0)
+        url = f"https://api.bigdatacloud.net/data/reverse-geocode-client?latitude={lat:.6f}&longitude={lon:.6f}&localityLanguage=en"
+        resp = requests.get(url, timeout=2.5)
         if resp.status_code == 200:
             data = resp.json()
-            if data.get("status") == "success":
-                country = data.get("country", "")
-                # If running on cloud server outside India, do not use the cloud container's foreign IP
-                if "India" in country or country == "IN":
-                    return {
-                        "city": data.get("city", "Hyderabad"),
-                        "region": data.get("regionName", "Telangana"),
-                        "country": "India",
-                        "lat": float(data.get("lat", 17.3850)),
-                        "lon": float(data.get("lon", 78.4867)),
-                        "source": "ip-api"
-                    }
+            city = data.get("city") or data.get("locality") or data.get("principalSubdivision") or "Current Location"
+            region = data.get("principalSubdivision") or data.get("countryName") or "India"
+            country = data.get("countryName") or "India"
+            locality = data.get("locality") or city
+            return {
+                "city": str(city),
+                "region": str(region),
+                "country": str(country),
+                "locality": str(locality),
+                "lat": float(lat),
+                "lon": float(lon),
+                "source": "device_gps"
+            }
     except Exception:
         pass
 
-    # Provider 2: ipwhois.app
+    # Provider 2: OpenStreetMap Nominatim
+    try:
+        headers = {"User-Agent": "ResQFood-AI-RescueNetwork/2.0"}
+        url = f"https://nominatim.openstreetmap.org/reverse?format=json&lat={lat:.6f}&lon={lon:.6f}&zoom=14&addressdetails=1"
+        resp = requests.get(url, headers=headers, timeout=2.5)
+        if resp.status_code == 200:
+            data = resp.json()
+            addr = data.get("address", {})
+            city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("suburb") or addr.get("county") or "Current Location"
+            region = addr.get("state") or "India"
+            country = addr.get("country") or "India"
+            return {
+                "city": str(city),
+                "region": str(region),
+                "country": str(country),
+                "locality": str(city),
+                "lat": float(lat),
+                "lon": float(lon),
+                "source": "osm_reverse"
+            }
+    except Exception:
+        pass
+
+    return {
+        "city": f"Loc ({lat:.3f}, {lon:.3f})",
+        "region": "India",
+        "country": "India",
+        "locality": f"GPS ({lat:.3f}, {lon:.3f})",
+        "lat": float(lat),
+        "lon": float(lon),
+        "source": "gps_coords"
+    }
+
+
+def get_auto_geolocation(lat: float = None, lon: float = None) -> Dict[str, Any]:
+    """
+    Auto-detects live GPS coordinates, city, and region.
+    1. If explicit lat/lon is provided (e.g. from browser HTML5 GPS), reverse geocodes it immediately.
+    2. Otherwise, attempts IP-based geolocation.
+    3. Handles cloud container IP gracefully and provides a neutral fallback.
+    """
+    if lat is not None and lon is not None:
+        try:
+            return reverse_geocode(float(lat), float(lon))
+        except Exception:
+            pass
+
+    import requests
+    
+    # Provider 1: ipwhois.app
     try:
         resp = requests.get("https://ipwhois.app/json/", timeout=2.0)
         if resp.status_code == 200:
             data = resp.json()
             if data.get("success") is True or "latitude" in data:
-                country = data.get("country", "")
-                if "India" in country or data.get("country_code") == "IN":
-                    return {
-                        "city": data.get("city", "Hyderabad"),
-                        "region": data.get("region", "Telangana"),
-                        "country": "India",
-                        "lat": float(data.get("latitude", 17.3850)),
-                        "lon": float(data.get("longitude", 78.4867)),
-                        "source": "ipwhois"
-                    }
+                return {
+                    "city": data.get("city") or "Current Location",
+                    "region": data.get("region") or data.get("country", "India"),
+                    "country": data.get("country", "India"),
+                    "lat": float(data.get("latitude", 12.9716)),
+                    "lon": float(data.get("longitude", 77.5946)),
+                    "source": "ipwhois"
+                }
     except Exception:
         pass
 
-    # Default fallback: Campus / Hyderabad Hub (Guarantees local Indian demo)
+    # Provider 2: ip-api.com
+    try:
+        resp = requests.get("http://ip-api.com/json", timeout=2.0)
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get("status") == "success":
+                return {
+                    "city": data.get("city") or "Current Location",
+                    "region": data.get("regionName", "India"),
+                    "country": data.get("country", "India"),
+                    "lat": float(data.get("lat", 12.9716)),
+                    "lon": float(data.get("lon", 77.5946)),
+                    "source": "ip-api"
+                }
+    except Exception:
+        pass
+
+    # Default fallback: Bengaluru / Central Hub
     return {
-        "city": "KG Reddy College of Engg / Moinabad",
-        "region": "Telangana",
+        "city": "Bengaluru Central",
+        "region": "Karnataka",
         "country": "India",
-        "lat": 17.3458,
-        "lon": 78.2910,
-        "source": "campus_hub"
+        "lat": 12.9716,
+        "lon": 77.5946,
+        "source": "default_hub"
     }
 
 

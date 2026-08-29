@@ -172,6 +172,13 @@ def init_db():
 def _seed_demo_data(cur, conn):
     """Populates realistic demonstration hotspots and test users for hackathon judging."""
     sample_hotspots = [
+        # Bengaluru & Karnataka Metro Hotspots
+        ("Victoria Hospital Attendants Waiting Shed (Bengaluru)", "hospital_attendants", 12.9634, 77.5750, 95, "Near Fort / City Market Gate 2", "Ward Social Worker Kumar", "9845112211", 90),
+        ("KSR Bengaluru City Railway Station Shelter", "street_homeless", 12.9784, 77.5695, 80, "Platform 1 Exit, Sangolli Rayanna Metro Hub", "ResQ Volunteer Ananya", "9845223311", 75),
+        ("Koramangala Labor Transit Community", "slum_cluster", 12.9352, 77.6245, 120, "Ejipura Inner Ring Road Shelter Cluster", "Community Lead Karthik", "9845334411", 110),
+        ("Shivajinagar Night Shelter for Elders (Bengaluru)", "night_shelter", 12.9850, 77.6050, 50, "Near Russell Market South Gate", "Trustee Manjunath", "9845445511", 45),
+        ("Indiranagar Labor Camp & Ashraya Home", "orphanage", 12.9719, 77.6412, 60, "100 Feet Road, Near Domlur Bridge", "Sister Theresa", "9845556611", 55),
+        ("Electronic City Construction Labor Colony", "slum_cluster", 12.8399, 77.6770, 130, "Phase 1 Toll Road Colony", "Site Lead Venkat", "9845667711", 120),
         # Hyderabad & Telangana Metro Hotspots
         ("Osmania General Hospital Attendants Zone", "hospital_attendants", 17.3780, 78.4735, 85, "Afzal Gunj, Gate 3 Attendants Shed", "Ward Social Worker Ramesh", "9845112233", 80),
         ("Secunderabad Station North Footpath Shelter", "street_homeless", 17.4344, 78.5015, 60, "Platform 10 Exit, Under Metro Pillar 114", "NGO Volunteer Priya", "9845223344", 60),
@@ -180,8 +187,15 @@ def _seed_demo_data(cur, conn):
         ("Karuna Night Shelter for Elders (Charminar)", "night_shelter", 17.3616, 78.4747, 45, "Near Mecca Masjid South Gate", "Trustee Manjunath", "9845556677", 40),
         ("LB Nagar Transit & Labor Cluster", "slum_cluster", 17.3457, 78.5522, 75, "Near Ring Road Flyover Junction", "Field Organizer Suresh", "9845667788", 70),
         ("Gachibowli Construction Labor Camp", "slum_cluster", 17.4401, 78.3489, 110, "Near Financial District Service Road", "Site Welfare Lead Rajesh", "9845778899", 100),
+        ("Moinabad & Chevella Rural Welfare Center", "slum_cluster", 17.3458, 78.2910, 65, "Near Bus Station Junction", "Community Organizer Raju", "9845889900", 55),
+        # New Delhi & NCR Hotspots
+        ("AIIMS Delhi Patient Attendants Open Shelter", "hospital_attendants", 28.5672, 77.2100, 150, "Ansari Nagar, Gate 2 Rain Basera", "Seva Volunteer Rohit", "9811223344", 140),
+        ("New Delhi Railway Station Paharganj Shelter", "street_homeless", 28.6430, 77.2195, 90, "Paharganj Exit, Rain Basera 4", "NGO Coordinator Sunita", "9811334455", 85),
+        # Mumbai Hotspots
+        ("KEM Hospital Parel Patient Attendants Shed", "hospital_attendants", 19.0025, 72.8425, 120, "Acharya Donde Marg, Gate 4", "Social Welfare Lead Deepak", "9820112233", 110),
+        ("CSMT Mumbai Heritage Station Footpath Cluster", "street_homeless", 18.9400, 72.8350, 75, "Platform 18 Outstation Exit", "NGO Lead Farhan", "9820223344", 70),
         # Bellary & Regional Hotspots
-        ("Victoria Govt Hospital Attendants Area", "hospital_attendants", 15.1432, 76.9250, 65, "Near Trauma Ward & OPD, Gate 2", "Ward Coordinator Ramesh", "9845112233", 60),
+        ("Victoria Govt Hospital Attendants Area (Ballari)", "hospital_attendants", 15.1432, 76.9250, 65, "Near Trauma Ward & OPD, Gate 2", "Ward Coordinator Ramesh", "9845112233", 60),
         ("Ballari Railway Station Footpath Cluster", "street_homeless", 15.1380, 76.9180, 45, "Platform 4 Exit, Under Flyover", "Social Worker Priya", "9845223344", 45),
         ("Gandhi Nagar Slum Community Hall (Ballari)", "slum_cluster", 15.1510, 76.9320, 110, "Block C, Near Water Tank", "Community Elder Ananth", "9845334455", 90)
     ]
